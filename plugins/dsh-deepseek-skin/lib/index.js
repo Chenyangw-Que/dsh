@@ -93,7 +93,8 @@ async function readOptions(config) {
     loop: raw.loop !== false,
     fit: raw.fit === "contain" ? "contain" : "cover",
     opacity: clamp(raw.opacity, 0, 100, 55),
-    veil: clamp(raw.veil, 0, 100, 20)
+    veil: clamp(raw.veil, 0, 100, 20),
+    rate: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(Number(raw.rate)) ? Number(raw.rate) : 1
   };
 }
 
@@ -185,7 +186,8 @@ async function serveStatus(res, options) {
       loop: options.loop,
       fit: options.fit,
       opacity: options.opacity,
-      veil: options.veil
+      veil: options.veil,
+      rate: options.rate
     }
   });
 }

@@ -14,6 +14,8 @@ window.__ModuleLoader__.load({
     const CONTROL_ID = "dsh-deepseek-skin-control";
     const CANVAS_ID = "dsh-deepseek-skin-canvas";
     const VEIL_ID = "dsh-deepseek-skin-veil";
+    const DB_NAME = "dsh-deepseek-skin";
+    const HANDLE_STORE = "handles";
     const DEFAULT_STATE = {
       index: 0,
       playing: true,
@@ -22,6 +24,7 @@ window.__ModuleLoader__.load({
       opacity: 55,
       veil: 20,
       fit: "cover",
+      rate: 1,
       open: true
     };
     const ZH = {
@@ -40,6 +43,11 @@ window.__ModuleLoader__.load({
       cover: "铺满",
       contain: "完整",
       item: "资源",
+      choose: "选择背景",
+      clear: "清除已选文件",
+      speed: "速度",
+      pickerFallback: "当前浏览器不持久保存文件选择，重启后恢复静态配置",
+      permission: "文件权限已失效，请重新选择",
       collapse: "收起",
       expand: "展开",
       noResources: "未配置资源"
@@ -60,6 +68,11 @@ window.__ModuleLoader__.load({
       cover: "Cover",
       contain: "Contain",
       item: "Resource",
+      choose: "Choose backgrounds",
+      clear: "Clear selected files",
+      speed: "Speed",
+      pickerFallback: "This browser does not persist file picks; static config returns after reload",
+      permission: "File permission expired; choose files again",
       collapse: "Collapse",
       expand: "Expand",
       noResources: "No resources configured"
@@ -87,6 +100,7 @@ window.__ModuleLoader__.load({
           opacity: clamp(parsed.opacity, 0, 100, DEFAULT_STATE.opacity),
           veil: clamp(parsed.veil, 0, 100, DEFAULT_STATE.veil),
           fit: parsed.fit === "contain" ? "contain" : "cover",
+          rate: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(Number(parsed.rate)) ? Number(parsed.rate) : 1,
           open: parsed.open !== false
         });
       } catch {}
@@ -95,6 +109,54 @@ window.__ModuleLoader__.load({
 
     function persist(state) {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    }
+
+    function isImageFile(file) {
+      return file.type.startsWith("image/") || /\.(a?png|jpe?g|webp|avif|gif|bmp|svg)$/i.test(file.name);
+    }
+
+    function openDatabase() {
+      return new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB_NAME, 1);
+        request.onupgradeneeded = () => request.result.createObjectStore(HANDLE_STORE, { keyPath: "id" });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    }
+
+    async function readHandles() {
+      try {
+        const db = await openDatabase();
+        return await new Promise((resolve, reject) => {
+          const request = db.transaction(HANDLE_STORE, "readonly").objectStore(HANDLE_STORE).get(1);
+          request.onsuccess = () => resolve(Array.isArray(request.result?.handles) ? request.result.handles : []);
+          request.onerror = () => reject(request.error);
+        });
+      } catch {
+        return [];
+      }
+    }
+
+    async function saveHandles(handles) {
+      try {
+        const db = await openDatabase();
+        await new Promise((resolve, reject) => {
+          const request = db.transaction(HANDLE_STORE, "readwrite").objectStore(HANDLE_STORE).put({ id: 1, handles });
+          request.onsuccess = () => resolve();
+          request.onerror = () => reject(request.error);
+        });
+      } catch {}
+    }
+
+    async function clearHandles() {
+      try {
+        const db = await openDatabase();
+        await new Promise((resolve, reject) => {
+          const request = db.transaction(HANDLE_STORE, "readwrite").objectStore(HANDLE_STORE).delete(1);
+          request.onsuccess = () => resolve();
+          request.onerror = () => reject(request.error);
+        });
+      } catch {}
     }
 
     function css() {
@@ -187,6 +249,7 @@ body,#root { background:transparent !important; }
         media.autoplay = true;
         media.loop = true;
         media.playsInline = true;
+        media.preload = "auto";
         const veilLayer = createElement("div", VEIL_ID);
         const control = createElement("div", CONTROL_ID);
         control.dataset.open = String(true);
@@ -196,13 +259,24 @@ body,#root { background:transparent !important; }
         const play = createElement("button", null, null, "▶");
         const mute = createElement("button", null, null, "🔇");
         const loop = createElement("button", null, null, "↻");
+        const choose = createElement("button", null, null, "📁");
+        choose.title = locale().choose;
         const collapse = createElement("button", null, null, "▾");
-        head.append(title, prev, play, mute, loop, collapse);
+        head.append(title, prev, play, mute, loop, choose, collapse);
         const panel = createElement("div", null, "panel");
         const resourceRow = createElement("div", null, "row");
         const resourceLabel = createElement("span", null, null, locale().item);
         const resourceSelect = createElement("select");
-        resourceRow.append(resourceLabel, resourceSelect);
+        const clear = createElement("button", null, null, "✕");
+        clear.title = locale().clear;
+        clear.style.flex = "none";
+        clear.style.width = "28px";
+        resourceRow.append(resourceLabel, resourceSelect, clear);
+        const fileInput = createElement("input");
+        fileInput.type = "file";
+        fileInput.accept = "image/*,video/*";
+        fileInput.multiple = true;
+        fileInput.style.display = "none";
         const opacityRow = createElement("div", null, "row");
         const opacityLabel = createElement("span", null, null, locale().opacity);
         const opacity = createElement("input");
@@ -222,18 +296,29 @@ body,#root { background:transparent !important; }
         const fit = createElement("select");
         fit.append(new Option(locale().cover, "cover"), new Option(locale().contain, "contain"));
         fitRow.append(fitLabel, fit);
+        const rateRow = createElement("div", null, "row");
+        const rateLabel = createElement("span", null, null, locale().speed);
+        const rate = createElement("select");
+        for (const value of [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2]) {
+          rate.append(new Option(`${value}×`, String(value)));
+        }
+        rateRow.append(rateLabel, rate);
         const status = createElement("div", null, "status");
-        panel.append(resourceRow, opacityRow, veilRow, fitRow, status);
+        panel.append(resourceRow, opacityRow, veilRow, fitRow, rateRow, status, fileInput);
         control.append(head, panel);
         document.body.append(media, veilLayer, control);
 
         let state = { ...DEFAULT_STATE };
-        let statusData = { count: 0, resources: [] };
+        let serverResources = [];
+        let resources = [];
+        let objectUrl;
+        let pausedByHidden = false;
 
         function render() {
           media.style.opacity = String(state.opacity / 100);
           veilLayer.style.background = `rgba(6,10,16,${state.veil / 100})`;
           media.style.objectFit = state.fit;
+          media.playbackRate = state.rate;
           media.loop = state.loop;
           media.muted = state.muted;
           play.textContent = state.playing ? "⏸" : "▶";
@@ -242,27 +327,36 @@ body,#root { background:transparent !important; }
           opacity.value = String(state.opacity);
           veil.value = String(state.veil);
           fit.value = state.fit;
+          rate.value = String(state.rate);
           control.dataset.open = String(state.open);
           collapse.textContent = state.open ? "▾" : "▴";
-          const item = statusData.resources[state.index];
+          const item = resources[state.index];
           if (item) resourceSelect.value = String(state.index);
-          status.textContent = statusData.count === 0 ? locale().noResources : (item && !item.ok ? item.path : "");
+          status.textContent = resources.length === 0 ? locale().noResources : (item?.error ?? "");
           persist(state);
         }
 
         async function load(activeIndex = state.index) {
-          const items = statusData.resources ?? [];
-          if (items.length === 0) {
+          if (resources.length === 0) {
             media.removeAttribute("src");
+            media.removeAttribute("poster");
             return;
           }
-          const index = ((activeIndex % items.length) + items.length) % items.length;
-          const item = items[index];
-          if (!item || !item.ok) return;
-          media.src = `${MEDIA_URL}?index=${index}&v=${encodeURIComponent(item.rev)}`;
+          const index = ((activeIndex % resources.length) + resources.length) % resources.length;
+          const item = resources[index];
           state.index = index;
-          if (item.image) {
-            media.poster = media.src;
+          if (!item) return;
+          if (item.error) {
+            render();
+            return;
+          }
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+          objectUrl = item.file ? URL.createObjectURL(item.file) : `${MEDIA_URL}?index=${index}&v=${encodeURIComponent(item.rev)}`;
+          media.src = objectUrl;
+          media.playbackRate = state.rate;
+          state.index = index;
+          if (item.image === true || (item.file !== undefined && isImageFile(item.file))) {
+            media.poster = objectUrl;
             media.removeAttribute("src");
             media.pause();
           } else {
@@ -280,27 +374,108 @@ body,#root { background:transparent !important; }
           render();
         }
 
+        function renderResourceOptions() {
+          resourceSelect.textContent = "";
+          for (const [index, item] of resources.entries()) {
+            resourceSelect.append(new Option(`${index + 1}. ${item.label ?? item.name ?? item.path}`, String(index)));
+          }
+        }
+
+        async function chooseFiles() {
+          try {
+            if (window.showOpenFilePicker) {
+              const handles = await window.showOpenFilePicker({
+                multiple: true,
+                types: [{
+                  description: "Images and videos",
+                  accept: {
+                    "image/*": [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".bmp", ".svg"],
+                    "video/*": [".mp4", ".m4v", ".webm", ".mov", ".mkv", ".avi", ".ogv", ".ogg"]
+                  }
+                }]
+              });
+              const files = await Promise.all(handles.map((handle) => handle.getFile()));
+              await saveHandles(handles);
+              resources = files.map((file) => ({ name: file.name, file, image: isImageFile(file) }));
+            } else {
+              fileInput.click();
+              return;
+            }
+          } catch (error) {
+            if (error?.name !== "AbortError") status.textContent = String(error);
+            return;
+          }
+          state.index = 0;
+          renderResourceOptions();
+          await load(0);
+        }
+
         prev.addEventListener("click", () => update({ index: state.index - 1 }));
         play.addEventListener("click", () => update({ playing: !state.playing }));
         mute.addEventListener("click", () => update({ muted: !state.muted }));
         loop.addEventListener("click", () => update({ loop: !state.loop }));
         collapse.addEventListener("click", () => update({ open: !state.open }));
         resourceSelect.addEventListener("change", () => update({ index: Number(resourceSelect.value) }));
+        choose.addEventListener("click", () => void chooseFiles());
+        clear.addEventListener("click", async () => {
+          await clearHandles();
+          resources = serverResources;
+          state.index = 0;
+          renderResourceOptions();
+          await load(0);
+        });
+        fileInput.addEventListener("change", () => {
+          if (fileInput.files?.length) {
+            resources = Array.from(fileInput.files, (file) => ({ name: file.name, file, image: isImageFile(file) }));
+            state.index = 0;
+            renderResourceOptions();
+            void load(0);
+            status.textContent = locale().pickerFallback;
+          }
+        });
         opacity.addEventListener("input", () => update({ opacity: Number(opacity.value) }));
         veil.addEventListener("input", () => update({ veil: Number(veil.value) }));
         fit.addEventListener("change", () => update({ fit: fit.value }));
+        rate.addEventListener("change", () => update({ rate: Number(rate.value) }));
         media.addEventListener("ended", () => {
           if (!state.loop) update({ index: state.index + 1, playing: true });
         });
+        const visibilityHandler = () => {
+          if (document.hidden && state.playing && !media.paused) {
+            media.pause();
+            pausedByHidden = true;
+          } else if (!document.hidden && pausedByHidden) {
+            pausedByHidden = false;
+            void media.play().catch(() => {});
+          }
+        };
+        document.addEventListener("visibilitychange", visibilityHandler);
 
         void (async () => {
           try {
-            statusData = await fetchStatus();
+            const statusData = await fetchStatus();
             state = readState(statusData.defaults);
-            for (const [index, item] of (statusData.resources ?? []).entries()) {
-              const option = new Option(`${index + 1}. ${item.path.split(/[\\/]/).pop()}`, String(index));
-              resourceSelect.append(option);
+            serverResources = (statusData.resources ?? []).map((item) => ({
+              ...item,
+              label: item.path.split(/[\\/]/).pop(),
+              image: item.image
+            }));
+            const handles = await readHandles();
+            if (handles.length > 0) {
+              const files = [];
+              for (const handle of handles) {
+                try {
+                  if ((await handle.queryPermission({ mode: "read" })) !== "granted") throw new Error(locale().permission);
+                  files.push({ name: handle.name, file: await handle.getFile(), image: undefined });
+                } catch {
+                  files.push({ name: handle.name, error: locale().permission });
+                }
+              }
+              resources = files.map((item) => ({ ...item, image: item.error ? undefined : isImageFile(item.file) }));
+            } else {
+              resources = serverResources;
             }
+            renderResourceOptions();
             await load(state.index);
           } catch (error) {
             status.textContent = String(error);
@@ -309,6 +484,8 @@ body,#root { background:transparent !important; }
 
         return () => {
           media.pause();
+          document.removeEventListener("visibilitychange", visibilityHandler);
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
           media.remove();
           veilLayer.remove();
           control.remove();

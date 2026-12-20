@@ -1,6 +1,6 @@
 {
   "name": "dsh-deepseek-skin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DeepSeek Harness skin with local image/video background playlists, playback controls, and opacity settings.",
   "type": "module",
   "main": "./lib/index.js",
