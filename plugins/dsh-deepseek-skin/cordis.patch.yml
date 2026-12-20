@@ -1,0 +1,11 @@
+- insert:
+    - id: ui-deepseek-skin
+      name: dsh-deepseek-skin
+      config:
+        resources: []
+        autoplay: true
+        muted: true
+        loop: true
+        fit: cover
+        opacity: 55
+        veil: 20
