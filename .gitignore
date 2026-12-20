@@ -8,6 +8,7 @@ build/
 
 # Logs and caches
 *.log
+work/
 .DS_Store
 Thumbs.db
 
